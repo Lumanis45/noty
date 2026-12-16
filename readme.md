@@ -1,4 +1,4 @@
-![notylinux banner](http://notylinux.ddns.net/shared/albanner.png)
+![notylinux banner](http://notylinux.ddns.net/shared/albanner.png)  
 NotyLinux это дистрибутив с декларативным системным менеджером, управляемым на YAML.  
 Также он использует пакетную базу debian 12, для обеспечения "стабильной" основы.    
 
