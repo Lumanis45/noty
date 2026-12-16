@@ -1,0 +1,63 @@
+system:
+  hostname: notylinux
+  arch: x86_64
+  user: guest
+  repos: [main-repo, extra-repo]
+  ignore_deps: [dpkg, apt, debconf, base-files, init-system-helpers,
+    adduser, lsb-base, polkitd, systemd, systemd-sysv, cron, logrotate,
+    rsyslog, man-db, install-info, libglib2.0-0t64]
+  packages: [libc6, busybox-static, bash, curl, ca-certificates, zstd, xorg,
+    yq, noty, linux-kernel, kmod, udev, dbus, seatd, sudo, fdisk, e2fsprogs,
+    dosfstools, util-linux, whiptail, network-manager, wpasupplicant, pipewire,
+    wireplumber, pipewire-pulse, xkb-data, fonts-dejavu-core, brightnessctl, git, btop, fastfetch]
+
+users:
+  guest:
+    groups: [wheel, audio, video, input, render]
+    packages: [helix, i3, rofi, alacritty]
+
+repos:
+  main-repo:
+    source: [url, http://notylinux.ddns.net/main-repo.yml]
+    file: main-repo.yml
+  extra-repo:
+    source: [url, http://notylinux.ddns.net/extra-repo.yml]
+    file: extra-repo.yml
+
+packages:
+  busybox-static:
+    version: "1:1.35.0-4+deb12u1+b1"
+    source: [deb, http://notylinux.ddns.net/pool/main/b/busybox/busybox-static_1.35.0-4+deb12u1+b1_amd64.deb]
+    hash: [sha256, 3d3fdbe91d4660c873e14b092c213fe81c1da6362daa236eb25d0171eb108744]
+    install:
+      - mkdir -p "$DESTDIR/usr/bin"
+      - for cmd in $("$DESTDIR/bin/busybox" --list); do [ "$cmd" = "busybox" ] || [ "$cmd" = "bash" ] || ln -sf busybox "$DESTDIR/usr/bin/$cmd"; done
+
+  ca-certificates:
+    version: "20230311+deb12u1"
+    source: [deb, http://notylinux.ddns.net/pool/main/c/ca-certificates/ca-certificates_20230311+deb12u1_all.deb]
+    hash: [sha256, 0d5f444f594e48c1e16a41d8fc628a09b24c658916a1274025c2330f2a802bed]
+    install:
+      - mkdir -p "$DESTDIR/etc/ssl/certs"
+      - cat "$DESTDIR"/usr/share/ca-certificates/mozilla/*.crt > "$DESTDIR/etc/ssl/certs/ca-certificates.crt"
+
+  linux-kernel:
+    version: "6.1.176-1-generic"
+    source: [deb, http://notylinux.ddns.net/pool/main/l/linux-signed-amd64/linux-image-6.1.0-50-amd64_6.1.176-1_amd64.deb]
+    hash: [sha256, 7b5597492a0a65aee61985a492e6bcc3f2cde830072a0e3b3d8c7e1b90279bd3]
+    install:
+      - ln -sf vmlinuz-6.1.0-50-amd64 "$DESTDIR/boot/vmlinuz"
+
+  noty:
+    version: "0.8"
+    source: [local, noty.sh]
+    deps: [yq]
+    install:
+      - install -Dm 755 noty.sh "$DESTDIR/usr/bin/noty"
+
+  yq:
+    version: "4.54.3"
+    source: [url, https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_linux_amd64]
+    hash: [sha256, 129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973, yq_linux_amd64]
+    install:
+      - install -Dm 755 yq_linux_amd64 "$DESTDIR/usr/bin/yq"
