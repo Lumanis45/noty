@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOTFS="${1:-./noty-rootfs}"
+ROOTFS="${1:-./rootfs}"
 OUT_DIR="${2:-./build}"
 ESP_SIZE_MB="${ESP_SIZE_MB:-36}"
 ROOT_SIZE_MB="${ROOT_SIZE_MB:-512}"
@@ -27,6 +27,26 @@ echo ">>> Building NotyLinux Live system (kernel: ${KVER})"
 if command -v depmod >/dev/null 2>&1; then
     depmod -b "$ROOTFS" "$KVER"
 fi
+
+# Generate desktop/GTK/font caches and normalize permissions reproducibly
+echo ">>> Generating system caches (glib schemas, fontconfig, gdk-pixbuf)..."
+if command -v glib-compile-schemas >/dev/null 2>&1 && [[ -d "${ROOTFS}/usr/share/glib-2.0/schemas" ]]; then
+    glib-compile-schemas "${ROOTFS}/usr/share/glib-2.0/schemas" 2>/dev/null || true
+fi
+if command -v unshare >/dev/null 2>&1; then
+    unshare -r -R "$ROOTFS" /usr/bin/bash -c '
+        export PATH=/usr/bin:/usr/sbin
+        [ -x /usr/bin/fc-cache ] && fc-cache -f 2>/dev/null || true
+        for q in /usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/gdk-pixbuf-query-loaders /usr/bin/gdk-pixbuf-query-loaders; do
+            if [ -x "$q" ]; then "$q" --update-cache 2>/dev/null || true; break; fi
+        done
+    ' 2>/dev/null || true
+fi
+[[ -f "${ROOTFS}/usr/bin/sudo" ]] && chmod 4755 "${ROOTFS}/usr/bin/sudo" 2>/dev/null || true
+[[ -f "${ROOTFS}/etc/sudoers" ]] && chmod 0440 "${ROOTFS}/etc/sudoers" 2>/dev/null || true
+[[ -f "${ROOTFS}/etc/sudoers.d/wheel" ]] && chmod 0440 "${ROOTFS}/etc/sudoers.d/wheel" 2>/dev/null || true
+[[ -f "${ROOTFS}/etc/shadow" ]] && chmod 600 "${ROOTFS}/etc/shadow" 2>/dev/null || true
+[[ -f "${ROOTFS}/usr/bin/firefox-esr" && ! -e "${ROOTFS}/usr/bin/firefox" ]] && ln -sf firefox-esr "${ROOTFS}/usr/bin/firefox"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

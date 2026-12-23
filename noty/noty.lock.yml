@@ -1,7 +1,7 @@
 lock_version: 1
 noty_version: "0.8"
 arch: x86_64
-generated_at: "2026-12-13T18:50:44+0200"
+generated_at: "2026-12-23T11:55:49+0200"
 repos:
   extra-repo:
     source: [url, http://notylinux.ddns.net/extra-repo.yml]
@@ -1393,7 +1393,7 @@ packages:
   noty:
     version: "0.8"
     source: [local, noty.sh]
-    sha256: 569eec73648186b7cbfd4a83301f7b74f61b10c69f4284b82a3901df7c320ad9
+    sha256: 84d5c73f4d5f32168aa0d20197d26bd52fc3d4fd3e9beffefa95850ad644cf08
     deps: [yq]
   perl:
     version: "5.36.0-7+deb12u3"

@@ -336,6 +336,9 @@ _init_rootfs() {
         "${ROOT_DIR}/dev" \
         "${ROOT_DIR}/etc/noty" \
         "${ROOT_DIR}/etc/init.d" \
+        "${ROOT_DIR}/etc/pam.d" \
+        "${ROOT_DIR}/etc/sudoers.d" \
+        "${ROOT_DIR}/etc/skel" \
         "${ROOT_DIR}/home" \
         "${ROOT_DIR}/mnt" \
         "${ROOT_DIR}/proc" \
@@ -382,6 +385,7 @@ EOF
     [[ -f "${ROOT_DIR}/etc/passwd" ]] || cat > "${ROOT_DIR}/etc/passwd" <<'EOF'
 root:x:0:0:root:/root:/usr/bin/bash
 nobody:x:65534:65534:nobody:/:/usr/bin/false
+messagebus:x:102:102:D-Bus:/nonexistent:/usr/bin/false
 EOF
 
     [[ -f "${ROOT_DIR}/etc/group" ]] || cat > "${ROOT_DIR}/etc/group" <<'EOF'
@@ -391,11 +395,24 @@ audio:x:18:
 video:x:27:
 input:x:97:
 render:x:98:
+messagebus:x:102:
 nogroup:x:65534:
 EOF
 
+    if [[ ! -f "${ROOT_DIR}/etc/shadow" ]]; then
+        cat > "${ROOT_DIR}/etc/shadow" <<'EOF'
+root::0:0:99999:7:::
+nobody:*:0:0:99999:7:::
+messagebus:*:0:0:99999:7:::
+EOF
+        chmod 600 "${ROOT_DIR}/etc/shadow"
+    fi
+
+    [[ -f "${ROOT_DIR}/etc/machine-id" ]] || echo "0123456789abcdef0123456789abcdef" > "${ROOT_DIR}/etc/machine-id"
+
     [[ -f "${ROOT_DIR}/etc/hosts" ]] || cat > "${ROOT_DIR}/etc/hosts" <<'EOF'
 127.0.0.1 localhost
+127.0.1.1 notylinux
 ::1       localhost
 EOF
 
@@ -406,11 +423,52 @@ shadow: files
 hosts: files dns
 EOF
 
+    [[ -f "${ROOT_DIR}/etc/pam.d/common-auth" ]] || cat > "${ROOT_DIR}/etc/pam.d/common-auth" <<'EOF'
+auth    sufficient    pam_unix.so nullok
+auth    sufficient    pam_permit.so
+EOF
+    [[ -f "${ROOT_DIR}/etc/pam.d/common-account" ]] || cat > "${ROOT_DIR}/etc/pam.d/common-account" <<'EOF'
+account sufficient    pam_unix.so
+account sufficient    pam_permit.so
+EOF
+    [[ -f "${ROOT_DIR}/etc/pam.d/common-password" ]] || cat > "${ROOT_DIR}/etc/pam.d/common-password" <<'EOF'
+password sufficient   pam_unix.so sha512 shadow nullok
+password sufficient   pam_permit.so
+EOF
+    [[ -f "${ROOT_DIR}/etc/pam.d/common-session" ]] || cat > "${ROOT_DIR}/etc/pam.d/common-session" <<'EOF'
+session optional      pam_unix.so
+session sufficient    pam_permit.so
+EOF
+    [[ -f "${ROOT_DIR}/etc/pam.d/common-session-noninteractive" ]] || cat > "${ROOT_DIR}/etc/pam.d/common-session-noninteractive" <<'EOF'
+session optional      pam_unix.so
+session sufficient    pam_permit.so
+EOF
+
+    if [[ ! -f "${ROOT_DIR}/etc/sudoers.d/wheel" ]]; then
+        echo "%wheel ALL=(ALL:ALL) NOPASSWD: ALL" > "${ROOT_DIR}/etc/sudoers.d/wheel"
+        chmod 0440 "${ROOT_DIR}/etc/sudoers.d/wheel"
+    fi
+
+    [[ -f "${ROOT_DIR}/etc/skel/.xinitrc" ]] || cat > "${ROOT_DIR}/etc/skel/.xinitrc" <<'EOF'
+#!/bin/sh
+command -v pipewire >/dev/null 2>&1 && pipewire &
+command -v pipewire-pulse >/dev/null 2>&1 && pipewire-pulse &
+command -v wireplumber >/dev/null 2>&1 && wireplumber &
+exec i3
+EOF
+
     [[ -f "${ROOT_DIR}/etc/profile" ]] || cat > "${ROOT_DIR}/etc/profile" <<'EOF'
-export PATH="/usr/bin"
+export PATH="/usr/bin:/usr/sbin"
 export HOME="${HOME:-/root}"
 export TERM="${TERM:-xterm-256color}"
 export PS1='[noty:\w]\$ '
+export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null && chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+export LIBSEAT_BACKEND=seatd
+export MOZ_ENABLE_WAYLAND=1
+export WLR_RENDERER_ALLOW_SOFTWARE=1
+export WLR_NO_HARDWARE_CURSORS=1
+export XKB_DEFAULT_LAYOUT=us
 EOF
 
     [[ -f "${ROOT_DIR}/etc/ld.so.conf" ]] || cat > "${ROOT_DIR}/etc/ld.so.conf" <<'EOF'
@@ -423,10 +481,25 @@ nameserver 1.1.1.1
 nameserver 8.8.8.8
 EOF
 
+    [[ -f "${ROOT_DIR}/etc/issue" ]] || cat > "${ROOT_DIR}/etc/issue" <<'EOF'
+
+======================================================
+  NotyLinux  (\l)
+------------------------------------------------------
+  Login:  guest  (desktop, no password)
+          root   (admin, no password)
+
+  Desktop : startx (i3) / sway
+  Wi-Fi   : nmtui        Install OS : sudo noty-install
+======================================================
+
+EOF
+
     [[ -f "${ROOT_DIR}/etc/inittab" ]] || cat > "${ROOT_DIR}/etc/inittab" <<'EOF'
 ::sysinit:/etc/init.d/rcS
-tty1::respawn:-/usr/bin/bash
-ttyS0::respawn:-/usr/bin/bash
+tty1::respawn:/usr/bin/agetty --noclear tty1 38400 linux
+tty2::respawn:/usr/bin/agetty --noclear tty2 38400 linux
+ttyS0::respawn:/usr/bin/agetty -L ttyS0 115200 vt100
 ::ctrlaltdel:/usr/bin/reboot
 ::shutdown:/usr/bin/umount -a -r
 EOF
@@ -434,25 +507,68 @@ EOF
     if [[ ! -f "${ROOT_DIR}/etc/init.d/rcS" ]]; then
         cat > "${ROOT_DIR}/etc/init.d/rcS" <<'EOF'
 #!/usr/bin/sh
-export PATH=/usr/bin
+export PATH=/usr/bin:/usr/sbin
 
 mount -t proc proc /proc 2>/dev/null || true
 mount -t sysfs sysfs /sys 2>/dev/null || true
 mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
 mkdir -p /dev/pts /dev/shm /run /tmp
+chmod 1777 /dev/shm /tmp
 mount -t devpts devpts /dev/pts 2>/dev/null || true
 mount -t tmpfs tmpfs /run 2>/dev/null || true
 mount -t tmpfs tmpfs /tmp 2>/dev/null || true
+mkdir -p /run/dbus /run/user/0 /var/lib/NetworkManager /run/wpa_supplicant
+chmod 700 /run/user/0
 
 ln -sfn /proc/self/fd /dev/fd 2>/dev/null || true
-
 [ -f /etc/hostname ] && hostname -F /etc/hostname 2>/dev/null || true
-ip link set lo up 2>/dev/null || true
 
+# Fix home directory ownership for regular users (UID >= 1000) after -all-root SquashFS
+awk -F: '$3 >= 1000 && $3 < 65000 { print $1, $3, $4, $6 }' /etc/passwd | while read -r u uid gid home; do
+    mkdir -p "/run/user/${uid}" "$home" 2>/dev/null || true
+    chown "${uid}:${gid}" "/run/user/${uid}" 2>/dev/null || true
+    chmod 700 "/run/user/${uid}" 2>/dev/null || true
+    chown -R "${uid}:${gid}" "$home" 2>/dev/null || true
+done
+chmod 4755 /usr/bin/sudo 2>/dev/null || true
+chmod 0440 /etc/sudoers /etc/sudoers.d/wheel 2>/dev/null || true
+
+# Probe hardware (GPU, USB HID, Wi-Fi, Ethernet)
+if [ -x /usr/lib/systemd/systemd-udevd ]; then
+    /usr/lib/systemd/systemd-udevd --daemon 2>/dev/null || true
+    udevadm trigger --type=subsystems --action=add 2>/dev/null || true
+    udevadm trigger --type=devices --action=add 2>/dev/null || true
+    udevadm settle --timeout=5 2>/dev/null || true
+fi
+
+# Start D-Bus + wpa_supplicant + NetworkManager (with udhcpc fallback)
+if [ -x /usr/bin/dbus-daemon ]; then
+    dbus-daemon --system --fork 2>/dev/null || true
+    i=0
+    while [ ! -S /run/dbus/system_bus_socket ] && [ "$i" -lt 20 ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
+fi
+ip link set lo up 2>/dev/null || true
 modprobe virtio_net 2>/dev/null || true
-if [ -d /sys/class/net/eth0 ]; then
-    ip link set eth0 up 2>/dev/null || true
-    udhcpc -i eth0 -n -q -s /etc/udhcpc.script 2>/dev/null || true
+if [ -x /usr/sbin/wpa_supplicant ] || [ -x /usr/bin/wpa_supplicant ]; then
+    wpa_supplicant -u -s -O /run/wpa_supplicant >/var/log/wpa_supplicant.log 2>&1 &
+fi
+if [ -x /usr/sbin/NetworkManager ] || [ -x /usr/bin/NetworkManager ]; then
+    NetworkManager >/var/log/NetworkManager.log 2>&1 &
+else
+    for iface in /sys/class/net/*; do
+        dev=$(basename "$iface")
+        [ "$dev" = "lo" ] && continue
+        ip link set "$dev" up 2>/dev/null || true
+        udhcpc -i "$dev" -n -q -s /etc/udhcpc.script >/dev/null 2>&1 &
+    done
+fi
+
+# Start seatd for Wayland sessions
+if [ -x /usr/bin/seatd ]; then
+    seatd -g video >/var/log/seatd.log 2>&1 &
 fi
 
 echo ""
@@ -1436,8 +1552,14 @@ _ensure_user() {
         local gid
         gid=$(awk -F: -v g="$usr" '$1 == g { print $3; exit }' "${ROOT_DIR}/etc/group")
         echo "${usr}:x:${uid}:${gid}:${usr}:/home/${usr}:/usr/bin/bash" >> "$etc_passwd"
+        if [[ -f "${ROOT_DIR}/etc/shadow" ]] && ! grep -q "^${usr}:" "${ROOT_DIR}/etc/shadow" 2>/dev/null; then
+            echo "${usr}::0:0:99999:7:::" >> "${ROOT_DIR}/etc/shadow"
+        fi
         mkdir -p "${ROOT_DIR}/home/${usr}"
-        [[ -z "$ROOT_DIR" ]] && chown "${uid}:${gid}" "/home/${usr}" 2>/dev/null || true
+        if [[ -f "${ROOT_DIR}/etc/skel/.xinitrc" && ! -f "${ROOT_DIR}/home/${usr}/.xinitrc" ]]; then
+            cp -a "${ROOT_DIR}/etc/skel/.xinitrc" "${ROOT_DIR}/home/${usr}/.xinitrc"
+        fi
+        [[ -z "$ROOT_DIR" ]] && chown -R "${uid}:${gid}" "/home/${usr}" 2>/dev/null || true
     fi
 }
 
@@ -1521,6 +1643,11 @@ _process_system() {
     echo ">>> Configuring system: $sys_hostname ($LOCK_ARCH)"
     mkdir -p "${ROOT_DIR}/etc"
     echo "$sys_hostname" > "${ROOT_DIR}/etc/hostname"
+    cat > "${ROOT_DIR}/etc/hosts" <<EOF
+127.0.0.1 localhost
+127.0.1.1 ${sys_hostname}
+::1       localhost
+EOF
 
     for repo in "${sys_repos[@]}"; do
         [[ -z "$repo" ]] && continue
@@ -1542,6 +1669,12 @@ _process_system() {
 
     _run_ldconfig
     _write_lock_and_generation
+
+    if [[ -n "$ROOT_DIR" ]]; then
+        mkdir -p "${ROOT_DIR}/etc/noty"
+        [[ -f "$CFG" && "$CFG" != "${ROOT_DIR}/etc/noty/config.yml" ]] && cp -f "$CFG" "${ROOT_DIR}/etc/noty/config.yml"
+        [[ -f "$LOCK_FILE" && "$LOCK_FILE" != "${ROOT_DIR}/etc/noty/noty.lock.yml" ]] && cp -f "$LOCK_FILE" "${ROOT_DIR}/etc/noty/noty.lock.yml"
+    fi
 }
 
 main() {
